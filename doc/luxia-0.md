@@ -980,11 +980,17 @@ end Same;
   **non-negative**; a negative `n` at run time is a range error (as in
   Ada, where the exponent is a `Natural`). The result must fit in the type
   of `x` (overflow); in a `BitsN` it wraps.
-- `x ** n` with `x` a real: `n` is an integer of any type of fixed size
-  and any sign.
-  The result is the IEEE 754 `pow` computed in `Float64` and rounded once
-  to the type of `x`; a negative exponent gives the reciprocal
-  (`0.0 ** -1` is `inf`). There is no run-time error.
+- `x ** n` with `x` a real: `n` is an integer of any type of fixed size and any
+  sign. The result is the exact value of `x` to the `n`, **rounded once** to the
+  type of `x` (the `pown` of IEEE 754-2019, correctly rounded as § 9.6 says, with
+  the same bits everywhere): `x ** 2` and `x ** 2.0` give the same bits. A
+  negative exponent gives the reciprocal of the power (`0.0 ** -1` is `inf`);
+  `x ** 0` is 1 for every `x`. There is no run-time error. This holds while `n`
+  is exact in the type of `x`: up to 2^24 in absolute value for a `Float32`,
+  2^53 for a `Float64`. Past that, the sign is still that of the exact power; a
+  `Float32` is the exact power rounded to `Float64` and then to `Float32` (at
+  most one unit off), a `Float64` is `abs(x)` to the `n` rounded to `Float64`;
+  these two cases may become correctly rounded later (§ 9.6).
 - `x ** y` with `x` and `y` reals: `y` has the **type of `x`**, as the
   two operands of every operator (§ 6.2). The type of the exponent
   chooses: `x ** 2` has an integer exponent, `x ** 2.0` a real one. A
@@ -1939,16 +1945,22 @@ same type; a constant without a type needs a conversion
 `trunc`, `round` (half to even), `floor` and `ceil` keep a real (§ 6.6).
 
 **The same bits everywhere.** `sin`, `cos`, `tan`, `arctan`, `exp`, `ln`
-and the `**` of a real give the same bits wherever the program runs,
-whatever the engine (interpreter or compiled code) and the platform: the
-result depends on the argument alone, never on the C library or the
+and the `**` of a real (§ 6.3 for an integer exponent past 2^24 or 2^53)
+give the same bits wherever the program runs, whatever the engine
+(interpreter or compiled code) and the platform: the result depends on the argument alone, never on the C library or the
 processor (`sqrt`, `trunc`, `round`, `floor` and `ceil` are fixed to the
-bit by IEEE 754 already). A `Float32` argument is computed in `Float64`
-and the result rounded once to `Float32`. Between two versions of the
-implementation these results, those of `Float32` included, may change
-only to become better, and each such change is declared; the first is
-the move from the C library of the system to the library common to every
-engine.
+bit by IEEE 754 already). They are **correctly rounded** (IEEE 754-2019
+§ 9.2): the result is the exact value rounded once to the type, to
+nearest with ties to even. For a `Float32` they are the functions of
+`Float32`, not those of `Float64` rounded again (which can be one unit
+off); `sqrt`, `trunc`, `round`, `floor` and `ceil` of a `Float32` are
+exact or rounded once either way. A NaN they give has no promised sign or
+payload: a program tests it by its class (`x <> x`), not by its bits.
+Between two versions of the implementation these results may change only
+to become better, and each such change is declared; the first was the
+move from the C library of the system to the library common to every
+engine, the second to correctly rounded functions (Limba with CORE-MATH),
+`Float32` with its own.
 
 ### 9.7 Memory
 

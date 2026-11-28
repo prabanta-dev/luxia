@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Maurizio Cammalleri
+//
+// x ** n of a real x and an integer n (§ 6.3): the exact power rounded
+// once while n is exact in the type of x (2^24 for Float32, 2^53 for
+// Float64); past that the sign is that of the exact power, a Float32 the
+// power rounded to Float64 and then to Float32, a Float64 the power of
+// abs(x). (-1.0) ** n with n odd past 2^53 is -1.0, not 1.0.
+program Pown;
+
+var
+  neg: Float64 := -1.0;
+  negf: Float32 := -1.0;
+  odd: Int64 := 9007199254740993;     // 2^53 + 1
+  past32: Int64 := 4294967297;        // 2^32 + 1
+  f: Float32 := 1.00000012;           // 1 + 2^-23
+  g: Float64 := 1.0000000000000002;   // 1 + 2^-52
+  at24: Int32 := 16777216;
+  past24: Int32 := 16777217;
+  zero: Float64 := 0.0;
+  small: Int8 := -3;
+  mid: Int16 := 300;
+  huge: UInt64 := 18446744073709551615;
+  two: Float32 := 2.0;
+  half: Float64 := 0.5;
+
+begin
+  writeln(neg ** odd, " ", neg ** (odd + 1), " ", neg ** (-odd));
+  writeln(negf ** odd, " ", negf ** (odd + 1), " ", negf ** past32, " ",
+          negf ** (past32 + 1), " ", negf ** (-past32));
+  writeln(f ** at24, " ", f ** past24, " ", f ** (-past24));
+  writeln(g ** odd, " ", (-g) ** odd, " ", (-g) ** (odd + 1));
+  writeln((-1.0 * zero) ** odd, " ", (-1.0 * zero) ** (odd + 1), " ",
+          zero ** (-1), " ", (zero / zero) ** 0);
+  writeln(two ** small, " ", two ** mid, " ", half ** small, " ",
+          half ** huge, " ", negf ** huge);
+  writeln(two ** 10, " ", Float32(1.5) ** 3, " ", two ** 16777216);
+end.

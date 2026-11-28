@@ -183,9 +183,8 @@ static uint32_t real_power(limba_lxs *S, uint32_t node, uint32_t a, uint32_t b,
         x = xf;
         y = yf;
     }
-    double r = limba_math_pow(x, y);
-    if (f32)
-        r = (float)r;
+    /* a Float32 by the pow of f32, rounded once, as at run time (D155) */
+    double r = f32 ? limba_math_pow_f32(xf, yf) : limba_math_pow(x, y);
     if (x == 0 && y < 0) {
         lxs_error(S, LXE_DIV_ZERO, node, "zero to a negative power");
         return 0;

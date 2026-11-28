@@ -57,5 +57,11 @@ bool limba_lxgen_make(uint64_t seed, limba_lxgen *p);
    too, whose values the program prints first */
 bool limba_lxgen_make_units(uint64_t seed, limba_lxgen *p);
 void limba_lxgen_free(limba_lxgen *p);
+/* what the oracle of the generator computes for the real function fn
+   ("sin", ..., "ceil", or "**" with a real exponent b) of a Float32 (f32)
+   or Float64 a, rounded to the type: for the tests of the oracle */
+double limba_lxgen_real(const char *fn, bool f32, double a, double b);
+/* the same for a ** n, n a signed integer (§ 6.3) */
+double limba_lxgen_pown(bool f32, double a, int64_t n);
 
 #endif

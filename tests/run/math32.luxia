@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Maurizio Cammalleri
+//
+// The functions of a Float32 are those of binary32, correctly rounded to
+// Float32 (§ 9.6, D155), not the Float64 function rounded again: for
+// ln of 0x1.2f1fd6p+3 the Float64 result is a midpoint of two Float32,
+// and rounding it again gives the wrong one; so for the pow of
+// 0x1.aca304p+0 and 11.375. A power of constants is the power at run
+// time, to the bit (§ 6.3). A NaN is tested by its class
+// (x <> x), never by its bits.
+program Math32;
+
+const
+  Folded: Float32 = Float32(1.7) ** Float32(2.5);
+  Folded64: Float64 = Float64(1.7) ** Float64(2.5);
+  Close: Float32 = Float32(1.67436242) ** Float32(11.375);
+
+var
+  x: Float32 := 9.472636222839355;
+  b: Float32 := 1.7;
+  e: Float32 := 2.5;
+  d: Float64 := 1.7;
+  z: Float32 := -1.0;
+  c: Float32 := 1.67436242;
+  k: Float32 := 11.375;
+
+begin
+  writeln(ln(x));
+  writeln(Float32(ln(Float64(x))));
+  writeln(ln(x) = Float32(ln(Float64(x))));
+  writeln(b ** e, " ", Folded, " ", b ** e = Folded);
+  writeln(c ** k, " ", Close, " ", c ** k = Close, " ",
+          Float32(Float64(c) ** Float64(k)));
+  writeln(d ** Float64(e), " ", Folded64, " ", d ** Float64(e) = Folded64);
+  writeln(sin(x), " ", cos(x), " ", tan(x), " ", arctan(x), " ", exp(x));
+  writeln(sqrt(x), " ", trunc(x), " ", floor(x), " ", ceil(x));
+  var n: Float32 := ln(z);
+  writeln(n <> n, " ", sqrt(z) <> sqrt(z), " ", z ** Float32(0.5) <> z ** Float32(0.5));
+  writeln(ln(Float32(0.0)), " ", exp(Float32(100.0)));
+end.

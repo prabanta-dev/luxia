@@ -567,9 +567,34 @@ static void lx_write(lxl *L, uint32_t node, bool line)
 }
 
 /* a real function of the library on Float32 or Float64 */
+/* the function of the runtime for an f32, rounded once to f32 (D155):
+   none for sqrt, trunc, floor and ceil, exact or rounded once through
+   f64 */
+static unsigned f32_of(unsigned rt)
+{
+    switch (rt) {
+    case LIMBA_RT_MATH_SIN:
+        return LIMBA_RT_MATH_SIN_F32;
+    case LIMBA_RT_MATH_COS:
+        return LIMBA_RT_MATH_COS_F32;
+    case LIMBA_RT_MATH_TAN:
+        return LIMBA_RT_MATH_TAN_F32;
+    case LIMBA_RT_MATH_ATAN:
+        return LIMBA_RT_MATH_ATAN_F32;
+    case LIMBA_RT_MATH_EXP:
+        return LIMBA_RT_MATH_EXP_F32;
+    case LIMBA_RT_MATH_LN:
+        return LIMBA_RT_MATH_LN_F32;
+    default:
+        return LIMBA_RT_COUNT;
+    }
+}
+
 static limba_id real_fn(lxl *L, unsigned rt, limba_id v, limba_ltype t)
 {
     bool f32 = ti(L, lxs_base(L->S, t))->bits == 32;
+    if (f32 && f32_of(rt) != LIMBA_RT_COUNT)
+        return lxl_rt(L, f32_of(rt), LIMBA_T_F32, &v, 1);
     if (f32)
         v = un(L, LIMBA_OP_FPEXT, LIMBA_T_F64, v);
     limba_id r = lxl_rt(L, rt, LIMBA_T_F64, &v, 1);

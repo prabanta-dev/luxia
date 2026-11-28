@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The mathematical functions are correctly rounded (IEEE 754-2019 § 9.2,
+  CORE-MATH in Limba `19cb084`), and those of a `Float32` (`sin`, `cos`,
+  `tan`, `arctan`, `exp`, `ln`, and `**` with a `Float32` exponent) are
+  the functions of `Float32`, not those of `Float64` rounded again, which
+  could be one unit off (§ 9.6); a power of `Float32` constants is folded
+  the same way. `x ** n` with an integer `n` is the exact power rounded
+  once to the type of `x` while `n` is exact in it (2^24 for `Float32`,
+  2^53 for `Float64`); past that its sign is that of the exact power:
+  `(-1.0) ** n` with an odd `n` past 2^53 is now -1.0, it was 1.0
+  (§ 6.3). A NaN is tested by its class, not its bits. The run-time
+  fingerprint is new: every `.lir` written before is refused. Built with
+  Meri `87e58e6`.
 - A typed constant whose whole value is its initial data is a `const`
   global of the IR (D153): the optimiser folds its reads at known
   places, an engine may keep it in read-only memory. One that the

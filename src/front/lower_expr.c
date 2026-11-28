@@ -466,24 +466,122 @@ static limba_id arith(lxl *L, uint32_t node, unsigned op, limba_ltype t,
     return a;
 }
 
+/* x ** n of a real x, n an integer (§ 6.3, D165): while n is exact in
+   the type of x (|n| <= 2^24 for f32, 2^53 for f64) the pow of the type of
+   x and n converted, the exact power rounded once; past that an f32 is
+   the pow of f64 rounded to f32, n past 2^32 replaced by +-(2^32 + (n and
+   1)), which keeps its sign and parity, and an f64 the pow of |x| with
+   the sign of the exact power. A constant n within the bound, or one of
+   16 bits or fewer for an f32, 32 for an f64, needs no test */
+static limba_id real_int_power(lxl *L, limba_id it, limba_id a, limba_id e,
+                               limba_ltype et)
+{
+    bool f32 = it == LIMBA_T_F32, sg = lxl_signed(L, et);
+    unsigned conv = sg ? LIMBA_OP_SITOFP : LIMBA_OP_UITOFP;
+    unsigned bits = limba_type_bits(lxl_type(L, et));
+    int64_t bound = f32 ? INT64_C(1) << 24 : INT64_C(1) << 53;
+    const limba_func *f = limba_ssa_func(L->ssa);
+    bool known = f->insts[e].op == LIMBA_OP_ICONST;
+    int64_t k = known ? f->insts[e].imm : 0;
+    /* the value of a constant in its type, read by the sign of the type */
+    if (known && bits < 64)
+        k = sg ? (int64_t)((uint64_t)k << (64 - bits)) >> (64 - bits)
+               : (int64_t)((uint64_t)k & ((UINT64_C(1) << bits) - 1));
+    bool within = known && (sg || k >= 0) && k >= -bound && k <= bound;
+    bool unknown_big = known && !within; /* a constant past the bound */
+    uint32_t args[2] = {a, un(L, conv, it, e)};
+    unsigned exact = f32 ? LIMBA_RT_MATH_POW_F32 : LIMBA_RT_MATH_POW;
+    if (within || bits <= (f32 ? 16u : 32u))
+        return lxl_rt(L, exact, it, args, 2);
+    limba_id n = lxl_to_i64(L, e, et);
+    uint32_t var = limba_ssa_var(L->ssa, it);
+    limba_id slow = lxl_block(L), join = lxl_block(L);
+    if (unknown_big) {
+        limba_ssa_br(L->ssa, L->cur, slow);
+    } else {
+        limba_id fast = lxl_block(L);
+        /* |n| <= bound: n + bound <= 2 bound without a sign, or n <= bound */
+        limba_id small = sg ? cmp(L, false, LIMBA_CC_ULE,
+                                  bin(L, LIMBA_OP_ADD, LIMBA_T_I64, n,
+                                      lxl_iconst(L, LIMBA_T_I64, bound)),
+                                  lxl_iconst(L, LIMBA_T_I64, 2 * bound))
+                            : cmp(L, false, LIMBA_CC_ULE, n,
+                                  lxl_iconst(L, LIMBA_T_I64, bound));
+        limba_ssa_cbr(L->ssa, L->cur, small, fast, slow);
+        limba_ssa_seal(L->ssa, fast);
+        L->cur = fast;
+        limba_ssa_def(L->ssa, var, L->cur, lxl_rt(L, exact, it, args, 2));
+        limba_ssa_br(L->ssa, L->cur, join);
+    }
+    limba_ssa_seal(L->ssa, slow);
+    L->cur = slow;
+    limba_id r;
+    if (f32) {
+        /* past 2^32 only the sign and the parity of n count */
+        limba_id two32 = lxl_iconst(L, LIMBA_T_I64, INT64_C(1) << 32);
+        limba_id big = sg ? cmp(L, false, LIMBA_CC_UGT,
+                                bin(L, LIMBA_OP_ADD, LIMBA_T_I64, n, two32),
+                                lxl_iconst(L, LIMBA_T_I64, INT64_C(1) << 33))
+                          : cmp(L, false, LIMBA_CC_UGT, n, two32);
+        limba_id odd =
+            bin(L, LIMBA_OP_AND, LIMBA_T_I64, n, lxl_iconst(L, LIMBA_T_I64, 1));
+        limba_id rep = bin(L, LIMBA_OP_ADD, LIMBA_T_I64, two32, odd);
+        if (sg) {
+            limba_id neg =
+                cmp(L, false, LIMBA_CC_SLT, n, lxl_iconst(L, LIMBA_T_I64, 0));
+            uint32_t sel[3] = {neg,
+                               bin(L, LIMBA_OP_SUB, LIMBA_T_I64,
+                                   lxl_iconst(L, LIMBA_T_I64, 0), rep),
+                               rep};
+            rep = lxl_emit(L, LIMBA_OP_SELECT, LIMBA_T_I64, 0, 0, 0, sel, 3);
+        }
+        uint32_t pick[3] = {big, rep, n};
+        limba_id m =
+            lxl_emit(L, LIMBA_OP_SELECT, LIMBA_T_I64, 0, 0, 0, pick, 3);
+        uint32_t wide[2] = {un(L, LIMBA_OP_FPEXT, LIMBA_T_F64, a),
+                            un(L, conv, LIMBA_T_F64, m)};
+        r = un(L, LIMBA_OP_FPTRUNC, LIMBA_T_F32,
+               lxl_rt(L, LIMBA_RT_MATH_POW, LIMBA_T_F64, wide, 2));
+    } else {
+        /* the pow of |x|, with the sign of the exact power: negative when
+           x has its sign bit and n is odd */
+        limba_id sign =
+            cmp(L, false, LIMBA_CC_SLT, un(L, LIMBA_OP_BITCAST, LIMBA_T_I64, a),
+                lxl_iconst(L, LIMBA_T_I64, 0));
+        uint32_t absx[3] = {sign, un(L, LIMBA_OP_FNEG, LIMBA_T_F64, a), a};
+        uint32_t p[2] = {
+            lxl_emit(L, LIMBA_OP_SELECT, LIMBA_T_F64, 0, 0, 0, absx, 3),
+            un(L, conv, LIMBA_T_F64, n)};
+        limba_id q = lxl_rt(L, LIMBA_RT_MATH_POW, LIMBA_T_F64, p, 2);
+        limba_id odd = cmp(
+            L, false, LIMBA_CC_NE,
+            bin(L, LIMBA_OP_AND, LIMBA_T_I64, n, lxl_iconst(L, LIMBA_T_I64, 1)),
+            lxl_iconst(L, LIMBA_T_I64, 0));
+        uint32_t neg[3] = {bin(L, LIMBA_OP_AND, LIMBA_T_I1, sign, odd),
+                           un(L, LIMBA_OP_FNEG, LIMBA_T_F64, q), q};
+        r = lxl_emit(L, LIMBA_OP_SELECT, LIMBA_T_F64, 0, 0, 0, neg, 3);
+    }
+    limba_ssa_def(L->ssa, var, L->cur, r);
+    limba_ssa_br(L->ssa, L->cur, join);
+    limba_ssa_seal(L->ssa, join);
+    L->cur = join;
+    return limba_ssa_use(L->ssa, var, join, UINT32_MAX);
+}
+
 static limba_id power(lxl *L, uint32_t node, limba_ltype t, limba_id a,
                       limba_id e, limba_ltype et)
 {
     limba_id it = lxl_type(L, t);
-    if (is_float(L, t)) {
-        limba_id fa =
-            it == LIMBA_T_F64 ? a : un(L, LIMBA_OP_FPEXT, LIMBA_T_F64, a);
-        /* a real exponent has the type of the base (§ 6.3) */
-        limba_id fe =
-            is_float(L, et)
-                ? (it == LIMBA_T_F64 ? e
-                                     : un(L, LIMBA_OP_FPEXT, LIMBA_T_F64, e))
-                : un(L, lxl_signed(L, et) ? LIMBA_OP_SITOFP : LIMBA_OP_UITOFP,
-                     LIMBA_T_F64, e);
-        uint32_t args[2] = {fa, fe};
-        limba_id r = lxl_rt(L, LIMBA_RT_MATH_POW, LIMBA_T_F64, args, 2);
-        return it == LIMBA_T_F64 ? r : un(L, LIMBA_OP_FPTRUNC, it, r);
+    if (is_float(L, t) && is_float(L, et)) {
+        /* a real exponent has the type of the base (§ 6.3): the pow of
+           the type, rounded once (D155) */
+        uint32_t args[2] = {a, e};
+        return lxl_rt(
+            L, it == LIMBA_T_F32 ? LIMBA_RT_MATH_POW_F32 : LIMBA_RT_MATH_POW,
+            it, args, 2);
     }
+    if (is_float(L, t))
+        return real_int_power(L, it, a, e, et);
     if (is_big(L, t)) {
         /* the exponent a Natural too, then read without a sign */
         uint32_t args[2] = {a, lxl_to_i64(L, e, et)};

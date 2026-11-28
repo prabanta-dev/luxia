@@ -6885,6 +6885,104 @@ static v128 whole_eq(X *x, uint32_t i)
     return (e->op == O_EQ) == same;
 }
 
+/* the real function op of a of base type t, in double, before rounding
+   to the type */
+static double real_fn(unsigned op, unsigned t, double a)
+{
+    /* the functions of Limba's library, the bits every engine gives
+       (progetto_ir.md § 11b): those of f32 for a Float32 (D155); the
+       exact ones from the C library, in double rounded to the type */
+    double r;
+    if (t == T_F32) {
+        float f = (float)a;
+        switch (op) {
+        case M_SIN:
+            return limba_math_sin_f32(f);
+        case M_COS:
+            return limba_math_cos_f32(f);
+        case M_TAN:
+            return limba_math_tan_f32(f);
+        case M_ARCTAN:
+            return limba_math_atan_f32(f);
+        case M_EXP:
+            return limba_math_exp_f32(f);
+        case M_LN:
+            return limba_math_ln_f32(f);
+        default:
+            break;
+        }
+    }
+    switch (op) {
+    case M_SQRT:
+        r = sqrt(a);
+        break;
+    case M_SIN:
+        r = limba_math_sin(a);
+        break;
+    case M_COS:
+        r = limba_math_cos(a);
+        break;
+    case M_TAN:
+        r = limba_math_tan(a);
+        break;
+    case M_ARCTAN:
+        r = limba_math_atan(a);
+        break;
+    case M_EXP:
+        r = limba_math_exp(a);
+        break;
+    case M_LN:
+        r = limba_math_ln(a);
+        break;
+    case M_TRUNC:
+        r = trunc(a);
+        break;
+    case M_ROUND:
+        r = nearbyint(a); /* half to even */
+        break;
+    case M_FLOOR:
+        r = floor(a);
+        break;
+    default:
+        r = ceil(a);
+    }
+    return r;
+}
+
+/* x ** y of base type t: y real of the type, or an integer converted to
+   double (real false) */
+static double real_pow(unsigned t, double a, double y)
+{
+    /* the pow of Limba's library of the type: Float32 by the pow of f32
+       (D155) */
+    if (t == T_F32)
+        return limba_math_pow_f32((float)a, (float)y);
+    return limba_math_pow(a, y);
+}
+
+/* a ** n, n an integer read by its sign (sg), as the front end does
+   (§ 6.3, D165): within 2^24 for a Float32, 2^53 for a Float64, the pow
+   of the type with n converted; past it a Float32 is the pow of double,
+   n past 2^32 replaced by +-(2^32 + (n and 1)), and a Float64 the pow of
+   |a| with the sign of the exact power */
+static double real_pown(unsigned t, double a, uint64_t n, bool sg)
+{
+    bool neg = sg && (int64_t)n < 0;
+    uint64_t mag = neg ? -n : n;
+    double y = sg ? (double)(int64_t)n : (double)n;
+    if (mag <= (t == T_F32 ? UINT64_C(1) << 24 : UINT64_C(1) << 53))
+        return real_pow(t, a, y);
+    if (t == T_F32) {
+        if (mag > UINT64_C(1) << 32) {
+            double m = (double)((UINT64_C(1) << 32) + (n & 1));
+            y = neg ? -m : m;
+        }
+        return limba_math_pow(a, y);
+    }
+    double q = limba_math_pow(fabs(a), y);
+    return signbit(a) && (n & 1) ? -q : q;
+}
+
 static v128 binary(X *x, uint32_t i)
 {
     const xe *e = &x->g->e[i];
@@ -6954,14 +7052,11 @@ static v128 binary(X *x, uint32_t i)
         case O_MUL:
             return fres(t, a * b);
         case O_POW: {
-            /* the pow of Limba's library in double, rounded once to the
-               type: a real exponent of the type, or an integer one
-               converted to double (§ 6.3) */
+            /* a real exponent of the type, or an integer (§ 6.3) */
             unsigned et = base(x->g, x->g->e[e->b].t);
-            double y = fam(et) == 'F'   ? b
-                       : fam(et) == 'S' ? (double)(int64_t)r
-                                        : (double)(uint64_t)r;
-            return fres(t, limba_math_pow(a, y));
+            if (fam(et) == 'F')
+                return fres(t, real_pow(t, a, b));
+            return fres(t, real_pown(t, a, (uint64_t)r, fam(et) == 'S'));
         }
         default:
             return fres(t, a / b);
@@ -7356,47 +7451,10 @@ static v128 ev(X *x, uint32_t i)
         return run_str(x, nm, strlen(nm));
     }
     case E_MATH: {
-        /* in double, rounded to the type: what Float32 does too; the
-           functions of Limba's library, the bits every engine gives
-           (progetto_ir.md § 11b), the exact ones from the C library */
-        double a = fval(ev(x, e->a)), r;
+        double a = fval(ev(x, e->a));
         if (x->trap)
             return 0;
-        switch (e->op) {
-        case M_SQRT:
-            r = sqrt(a);
-            break;
-        case M_SIN:
-            r = limba_math_sin(a);
-            break;
-        case M_COS:
-            r = limba_math_cos(a);
-            break;
-        case M_TAN:
-            r = limba_math_tan(a);
-            break;
-        case M_ARCTAN:
-            r = limba_math_atan(a);
-            break;
-        case M_EXP:
-            r = limba_math_exp(a);
-            break;
-        case M_LN:
-            r = limba_math_ln(a);
-            break;
-        case M_TRUNC:
-            r = trunc(a);
-            break;
-        case M_ROUND:
-            r = nearbyint(a); /* half to even */
-            break;
-        case M_FLOOR:
-            r = floor(a);
-            break;
-        default:
-            r = ceil(a);
-        }
-        return fres(t, r);
+        return fres(t, real_fn(e->op, t, a));
     }
     case E_AGG: {
         /* the components from left to right, else last and once, into the
@@ -8773,4 +8831,21 @@ void limba_lxgen_free(limba_lxgen *p)
         free(p->argv[k]);
     free(p->argv);
     memset(p, 0, sizeof(*p));
+}
+
+double limba_lxgen_real(const char *fn, bool f32, double a, double b)
+{
+    unsigned t = f32 ? T_F32 : T_F64;
+    if (!strcmp(fn, "**"))
+        return fval(fres(t, real_pow(t, a, b)));
+    for (unsigned m = 0; m < NMATH; m++)
+        if (!strcmp(fn, mtext[m]))
+            return fval(fres(t, real_fn(m, t, a)));
+    return NAN;
+}
+
+double limba_lxgen_pown(bool f32, double a, int64_t n)
+{
+    unsigned t = f32 ? T_F32 : T_F64;
+    return fval(fres(t, real_pown(t, a, (uint64_t)n, true)));
 }

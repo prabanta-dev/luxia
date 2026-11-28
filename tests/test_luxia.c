@@ -13,6 +13,7 @@
 #include "front/parse.h"
 #include "eval/eval.h"
 #include "limba/limba_luxia.h"
+#include "limba/math.h"
 #include "limba/opt.h"
 #include "opt/pass.h"
 #include "front/lower.h"
@@ -26,6 +27,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -3058,6 +3060,67 @@ static const struct {
      "A"},
 };
 
+/* the oracle of lx_gen computes the functions of a Float32 as the
+   runtime does, by those of f32 (D155): two arguments where the function
+   of Float64 rounded again to Float32 is one unit off */
+static int test_oracle_f32(void)
+{
+    int failures = 0;
+    static const struct {
+        const char *fn;
+        double a, b, want, via64;
+    } c[] = {
+        {"ln", 0x1.2f1fd6p+3, 0, 0x1.1fcbcep+1, 0x1.1fcbd0p+1},
+        {"**", 0x1.aca304p+0, 0x1.6cp+3, 0x1.5fcb1ep+8, 0x1.5fcb1cp+8},
+    };
+    /* x ** n (§ 6.3): past the bound of the type the sign and the parity
+       of n are kept, and the value is the pow of double */
+    static const struct {
+        bool f32;
+        double a;
+        int64_t n;
+    } p[] = {
+        {false, -1.0, (INT64_C(1) << 53) + 1},
+        {false, -0x1.0000000000001p+0, (INT64_C(1) << 53) + 1},
+        {true, -1.0, (INT64_C(1) << 32) + 1},
+        {true, -1.0, -(INT64_C(1) << 40) - 1},
+        {true, 0x1.000002p+0, (INT64_C(1) << 24) + 1},
+        {true, 0x1.000002p+0, INT64_C(1) << 24},
+    };
+    for (size_t i = 0; i < COUNT(p); i++) {
+        double r = limba_lxgen_pown(p[i].f32, p[i].a, p[i].n), want;
+        int64_t n = p[i].n, m = n;
+        if (p[i].f32 && (n > (INT64_C(1) << 24) || n < -(INT64_C(1) << 24))) {
+            if (n > (INT64_C(1) << 32) || n < -(INT64_C(1) << 32))
+                m = (n < 0 ? -1 : 1) * ((INT64_C(1) << 32) + (n & 1));
+            want = (float)limba_math_pow(p[i].a, (double)m);
+        } else if (p[i].f32) {
+            want = limba_math_pow_f32((float)p[i].a, (float)n);
+        } else {
+            double q = limba_math_pow(fabs(p[i].a), (double)n);
+            want = signbit(p[i].a) && (n & 1) ? -q : q;
+        }
+        if (memcmp(&r, &want, sizeof(r))) {
+            fprintf(stderr, "test_luxia: oracle %a ** %lld (%s): %a, want %a\n",
+                    p[i].a, (long long)n, p[i].f32 ? "Float32" : "Float64", r,
+                    want);
+            failures++;
+        }
+    }
+    for (size_t i = 0; i < COUNT(c); i++) {
+        double r = limba_lxgen_real(c[i].fn, true, c[i].a, c[i].b);
+        double r64 = limba_lxgen_real(c[i].fn, false, c[i].a, c[i].b);
+        if (r != c[i].want || (double)(float)r64 != c[i].via64) {
+            fprintf(stderr,
+                    "test_luxia: oracle %s of Float32: %a (want %a), of "
+                    "Float64 rounded %a (want %a)\n",
+                    c[i].fn, r, c[i].want, (double)(float)r64, c[i].via64);
+            failures++;
+        }
+    }
+    return failures;
+}
+
 static int test_consts(void)
 {
     int failures = 0;
@@ -5331,6 +5394,7 @@ int main(void)
     failures += test_ffi(&ffi);
     failures += test_run();
     failures += test_consts();
+    failures += test_oracle_f32();
     failures += test_units();
     failures += test_files();
     unsigned libnames = 0;
